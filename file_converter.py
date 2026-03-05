@@ -73,10 +73,18 @@ class FileConverterApp:
         file_frame.rowconfigure(2, weight=1)
         
         # 输入文件
-        ttk.Label(file_frame, text="输入文件:").grid(row=0, column=0, sticky=tk.W, pady=(0, 5))
+        ttk.Label(file_frame, text="输入:").grid(row=0, column=0, sticky=tk.W, pady=(0, 5))
         self.input_entry = ttk.Entry(file_frame, width=50)
         self.input_entry.grid(row=0, column=1, sticky=(tk.W, tk.E), padx=(10, 5), pady=(0, 5))
-        ttk.Button(file_frame, text="浏览", command=self.browse_input).grid(row=0, column=2, pady=(0, 5))
+        
+        # 创建下拉菜单按钮
+        self.browse_menu = tk.Menu(self.root, tearoff=0)
+        self.browse_menu.add_command(label="选择文件", command=self.browse_files)
+        self.browse_menu.add_command(label="选择目录", command=self.browse_directory)
+        
+        browse_button = ttk.Button(file_frame, text="▼ 选择")
+        browse_button.grid(row=0, column=2, pady=(0, 5))
+        browse_button.bind("<Button-1>", lambda e: self.browse_menu.post(e.x_root, e.y_root))
         
         # 输出目录
         ttk.Label(file_frame, text="输出目录:").grid(row=1, column=0, sticky=tk.W, pady=(5, 5))
@@ -178,7 +186,7 @@ class FileConverterApp:
             self.pdf_options_frame.grid()
             self.input_entry.config(state='normal')
             
-    def browse_input(self):
+    def browse_files(self):
         """浏览输入文件"""
         mode = self.convert_mode.get()
         if mode == "image_to_pdf":
@@ -199,16 +207,65 @@ class FileConverterApp:
                     self.output_entry.delete(0, tk.END)
                     self.output_entry.insert(0, default_output)
         else:
-            filename = filedialog.askopenfilename(title="选择PDF文件",
-                                                filetypes=[("PDF文件", "*.pdf")])
+            # PDF 转图片模式 - 也支持目录选择
+            filename = filedialog.askopenfilename(title="选择 PDF 文件",
+                                                filetypes=[("PDF 文件", "*.pdf")])
             if filename:
                 self.input_entry.delete(0, tk.END)
                 self.input_entry.insert(0, filename)
-                # 自动设置输出目录为PDF文件的目录
+                # 自动设置输出目录为 PDF 文件的目录
                 if not self.output_entry.get().strip():
                     default_output = os.path.dirname(filename)
                     self.output_entry.delete(0, tk.END)
                     self.output_entry.insert(0, default_output)
+                
+    def browse_directory(self):
+        """浏览输入目录"""
+        mode = self.convert_mode.get()
+        if mode == "image_to_pdf":
+            # 选择目录
+            directory = filedialog.askdirectory(title="选择包含图片的目录")
+            if directory:
+                # 自动扫描目录下的所有图片
+                image_extensions = ['.jpg', '.jpeg', '.png', '.bmp', '.tiff']
+                image_files = []
+                for filename in os.listdir(directory):
+                    ext = os.path.splitext(filename)[1].lower()
+                    if ext in image_extensions:
+                        image_files.append(os.path.join(directory, filename))
+                        
+                if image_files:
+                    display_text = f"目录：{os.path.basename(directory)} (共{len(image_files)}个图片文件)"
+                    self.input_entry.delete(0, tk.END)
+                    # 使用 DIR:前缀标识目录模式
+                    self.input_entry.insert(0, f"DIR:{directory}")
+                    # 自动设置输出目录为当前目录
+                    if not self.output_entry.get().strip():
+                        self.output_entry.delete(0, tk.END)
+                        self.output_entry.insert(0, directory)
+                else:
+                    messagebox.showwarning("提示", "该目录下没有找到图片文件")
+        else:
+            # 选择目录
+            directory = filedialog.askdirectory(title="选择包含 PDF 的目录")
+            if directory:
+                # 自动扫描目录下的所有 PDF
+                pdf_files = []
+                for filename in os.listdir(directory):
+                    if filename.lower().endswith('.pdf'):
+                        pdf_files.append(os.path.join(directory, filename))
+                        
+                if pdf_files:
+                    display_text = f"目录：{os.path.basename(directory)} (共{len(pdf_files)}个 PDF 文件)"
+                    self.input_entry.delete(0, tk.END)
+                    # 使用 DIR:前缀标识目录模式
+                    self.input_entry.insert(0, f"DIR:{directory}")
+                    # 自动设置输出目录为当前目录
+                    if not self.output_entry.get().strip():
+                        self.output_entry.delete(0, tk.END)
+                        self.output_entry.insert(0, directory)
+                else:
+                    messagebox.showwarning("提示", "该目录下没有找到 PDF 文件")
                 
     def browse_output(self):
         """浏览输出目录"""
@@ -282,26 +339,49 @@ class FileConverterApp:
             self.root.after(0, lambda: self.conversion_complete(error_msg, error=True))
             
     def convert_images_to_pdf(self, input_text, output_dir):
-        """图片转PDF"""
-        # 解析输入文件列表
-        image_files = [f.strip() for f in input_text.split(';') if f.strip()]
-        
+        """图片转 PDF"""
+        # 检查是否是目录模式
+        if input_text.startswith("DIR:"):
+            directory = input_text[4:]  # 移除"DIR:"前缀
+            if not os.path.isdir(directory):
+                raise ValueError(f"目录不存在：{directory}")
+            
+            # 扫描目录下的所有图片
+            image_extensions = ['.jpg', '.jpeg', '.png', '.bmp', '.tiff']
+            image_files = []
+            for filename in sorted(os.listdir(directory)):
+                ext = os.path.splitext(filename)[1].lower()
+                if ext in image_extensions:
+                    image_files.append(os.path.join(directory, filename))
+            
+            if not image_files:
+                raise ValueError("目录中没有图片文件")
+        else:
+            # 解析输入文件列表
+            image_files = [f.strip() for f in input_text.split(';') if f.strip()]
+            
         if not image_files:
             raise ValueError("没有有效的图片文件")
-            
+                
         # 排序文件
         image_files.sort()
-        
-        self.log_message(f"开始转换 {len(image_files)} 个图片文件到PDF...")
-        
-        # 创建输出文件路径
-        first_image_name = Path(image_files[0]).stem
-        output_path = os.path.join(output_dir, f"{first_image_name}_converted.pdf")
-        
+            
+        self.log_message(f"开始转换 {len(image_files)} 个图片文件到 PDF...")
+            
+        # 创建输出文件路径 - 使用新的命名规则
+        first_image_path = image_files[0]
+        first_image_dir = Path(first_image_path).parent
+        first_image_name = Path(first_image_path).stem
+        timestamp = Path(first_image_path).name  # 使用原文件名作为文件名部分
+            
+        # 生成输出文件名：前缀_原文件名.pdf
+        output_filename = f"{first_image_name}_{timestamp.replace(' ', '_').replace('.', '_')}.pdf"
+        output_path = os.path.join(output_dir, output_filename)
+            
         # 打开第一个图片获取尺寸
         first_image = Image.open(image_files[0])
         first_image = first_image.convert('RGB')
-        
+            
         # 收集所有图片
         images = []
         for i, img_path in enumerate(image_files[1:], 1):
@@ -309,30 +389,59 @@ class FileConverterApp:
             img = Image.open(img_path)
             img = img.convert('RGB')
             images.append(img)
-            
-        # 保存为PDF
+                
+        # 保存为 PDF
         quality = self.quality_var.get()
         first_image.save(output_path, save_all=True, append_images=images, 
                         resolution=100.0, subsampling=0, quality=quality)
-        
-        self.log_message(f"PDF已保存到: {output_path}")
-        
-    def convert_pdf_to_images(self, input_path, output_dir):
-        """PDF转图片"""
-        if not os.path.exists(input_path):
-            raise ValueError(f"PDF文件不存在: {input_path}")
             
-        self.log_message(f"开始转换PDF: {os.path.basename(input_path)}")
+        self.log_message(f"PDF 已保存到：{output_path}")
         
-        # 打开PDF
+    def convert_pdf_to_images(self, input_text, output_dir):
+        """PDF 转图片"""
+        # 检查是否是目录模式
+        if input_text.startswith("DIR:"):
+            directory = input_text[4:]  # 移除"DIR:"前缀
+            if not os.path.isdir(directory):
+                raise ValueError(f"目录不存在：{directory}")
+            
+            # 扫描目录下的所有 PDF
+            pdf_files = []
+            for filename in sorted(os.listdir(directory)):
+                if filename.lower().endswith('.pdf'):
+                    pdf_files.append(os.path.join(directory, filename))
+            
+            if not pdf_files:
+                raise ValueError("目录中没有 PDF 文件")
+            
+            # 处理每个 PDF 文件
+            for pdf_path in pdf_files:
+                self.process_single_pdf(pdf_path, output_dir)
+        else:
+            # 单个文件模式
+            if not os.path.exists(input_text):
+                raise ValueError(f"PDF 文件不存在：{input_text}")
+            self.process_single_pdf(input_text, output_dir)
+    
+    def process_single_pdf(self, input_path, output_dir):
+        """处理单个 PDF 文件转图片"""
+        if not os.path.exists(input_path):
+            raise ValueError(f"PDF 文件不存在：{input_path}")
+            
+        self.log_message(f"开始转换 PDF: {os.path.basename(input_path)}")
+        
+        # 打开 PDF
         pdf_document = fitz.open(input_path)
         page_count = pdf_document.page_count
         
-        self.log_message(f"PDF包含 {page_count} 页")
+        self.log_message(f"PDF 包含 {page_count} 页")
         
         # 获取转换参数
         output_format = self.format_var.get().lower()
         dpi = self.dpi_var.get()
+        
+        # 获取 PDF 文件名（不含扩展名）作为前缀
+        pdf_name = Path(input_path).stem
         
         # 转换每一页
         for page_num in range(page_count):
@@ -347,8 +456,8 @@ class FileConverterApp:
             # 渲染页面
             pix = page.get_pixmap(matrix=mat)
             
-            # 保存图片
-            output_filename = f"page_{page_num + 1:03d}.{output_format}"
+            # 保存图片 - 使用新的命名规则：前缀_page_001.png
+            output_filename = f"{pdf_name}_page_{page_num + 1:03d}.{output_format}"
             output_path = os.path.join(output_dir, output_filename)
             
             if output_format == 'png':
@@ -359,7 +468,7 @@ class FileConverterApp:
                 pix.save(output_path)
                 
         pdf_document.close()
-        self.log_message(f"所有页面已转换并保存到: {output_dir}")
+        self.log_message(f"所有页面已转换并保存到：{output_dir}")
         
     def conversion_complete(self, message, error=False):
         """转换完成后的处理"""
